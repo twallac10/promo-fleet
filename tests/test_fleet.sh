@@ -70,8 +70,10 @@ test_repos_sync_copies_template_owned_only() {
 
 test_dispatch_secret_manifests() {
   dir=$(mktemp -d)
-  printf 'PROMO_APP_ID=123\nPROMO_APP_INSTALLATION_ID=456\n' > "$dir/app.env"
-  printf -- '-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n' > "$dir/app.pem"
+  # One dispatch App per tier: dev's files must not serve stg.
+  printf 'PROMO_APP_ID=123\nPROMO_APP_INSTALLATION_ID=456\n' > "$dir/dispatch-dev.env"
+  printf -- '-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n' > "$dir/dispatch-dev.pem"
+  printf 'PROMO_APP_ID=789\nPROMO_APP_INSTALLATION_ID=1011\n' > "$dir/dispatch-stg.env"
   out=$(PROMO_DISPATCH_DIR="$dir" "$ROOT/scripts/dispatch-secret.sh" dev)
   for a in $(yq '.apps[].name' "$ROOT/apps.yaml") testkube; do
     [ "$a" = testkube ] || echo "$out" | yq -e "select(.kind==\"Namespace\" and .metadata.name==\"$a\")" >/dev/null || fail "no Namespace $a"
@@ -83,10 +85,10 @@ test_dispatch_secret_manifests() {
       || fail "Secret promo-dispatch in $a: $s"
   done
   [ "$(echo "$out" | yq 'select(.kind=="Secret") | .metadata.name' | grep -vc -- '---')" = "$(( $(yq '.apps | length' "$ROOT/apps.yaml") + 1 ))" ] || fail "want one Secret per app plus testkube"
-  rm "$dir/app.pem"
-  if err=$(PROMO_DISPATCH_DIR="$dir" "$ROOT/scripts/dispatch-secret.sh" stg 2>&1 >/dev/null); then fail "missing key must fail"; fi
-  echo "$err" | grep -q "$dir/app.pem" || fail "error must name the key path: $err"
-  printf 'PROMO_APP_ID=abc\n' > "$dir/app.env"; echo 'BEGIN RSA PRIVATE KEY' > "$dir/app.pem"
+  if err=$(PROMO_DISPATCH_DIR="$dir" "$ROOT/scripts/dispatch-secret.sh" stg 2>&1 >/dev/null); then fail "stg without its own key must fail"; fi
+  echo "$err" | grep -q "$dir/dispatch-stg.pem" || fail "error must name the tier's key path: $err"
+  echo "$err" | grep -q "promo-dispatch-stg" || fail "error must name the tier's App: $err"
+  printf 'PROMO_APP_ID=abc\n' > "$dir/dispatch-dev.env"
   if PROMO_DISPATCH_DIR="$dir" "$ROOT/scripts/dispatch-secret.sh" dev >/dev/null 2>&1; then fail "non-numeric or missing IDs must fail"; fi
 }
 

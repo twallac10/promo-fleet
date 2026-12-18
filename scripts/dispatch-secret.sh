@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # Print, for every app in apps.yaml, its Namespace and the Secret its Flux
 # githubdispatch Provider reads (promo-dispatch), plus the same Secret in testkube
-# (the behaviour-test reporter). The Secret holds the promo GitHub App's ID,
-# installation ID and a private key kept outside Git; notification-controller and
-# the reporter mint short-lived installation tokens from it. Same App in every tier.
+# (the behaviour-test reporter). The Secret holds this tier's dispatch GitHub App
+# (promo-dispatch-<tier>: Contents: write on the app repos, nothing else): its ID,
+# installation ID and a private key kept outside Git. notification-controller and
+# the reporter mint short-lived installation tokens from it. One App per tier, so
+# a tier's credentials can be revoked without the others.
 # Usage: dispatch-secret.sh <tier> | kubectl apply -f -
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tier=$1
 dir=${PROMO_DISPATCH_DIR:-$HOME/.config/promo}
-conf=$dir/app.env key=$dir/app.pem
+conf=$dir/dispatch-$tier.env key=$dir/dispatch-$tier.pem
 if [ ! -s "$conf" ] || [ ! -s "$key" ]; then
-  echo "missing $conf or $key (tier $tier): the promo GitHub App's IDs" >&2
-  echo "(PROMO_APP_ID=..., PROMO_APP_INSTALLATION_ID=...) and a private key generated for the clusters," >&2
-  echo "chmod 600. See promo-fleet NOTES.md \"Notifications and the dispatch credentials\"." >&2
+  echo "missing $conf or $key: tier $tier's dispatch App (promo-dispatch-$tier) IDs" >&2
+  echo "(PROMO_APP_ID=..., PROMO_APP_INSTALLATION_ID=...) and its private key, chmod 600." >&2
+  echo "See promo-fleet NOTES.md \"Notifications and the dispatch credentials\"." >&2
   exit 1
 fi
 app_id=$(sed -n 's/^PROMO_APP_ID=\([0-9][0-9]*\)$/\1/p' "$conf")

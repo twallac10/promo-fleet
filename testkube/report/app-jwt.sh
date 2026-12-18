@@ -1,6 +1,7 @@
 #!/bin/sh
 # First step of promo-report: sign a GitHub App JWT (RS256, 9 minutes) for the
-# promo App, so report.sh can exchange it for a short-lived installation token.
+# tier's dispatch App (promo-dispatch-<tier>), so report.sh can exchange it for a
+# short-lived installation token.
 # The private key stays in this container (/tmp); only the JWT goes to the shared
 # /data volume, and report.sh deletes it once used.
 # POSIX sh: runs in alpine/openssl (no curl, no jq).

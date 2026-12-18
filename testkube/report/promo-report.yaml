@@ -1,4 +1,4 @@
-# Shared last steps of every app's behaviour TestWorkflow: app-jwt.sh signs a promo App
+# Shared last steps of every app's behaviour TestWorkflow: app-jwt.sh signs a dispatch App
 # JWT, then testkube/report/report.sh trades it for a one-repo installation token and
 # reports, even when checks failed, so every run's JUnit reaches the app repo.
 # Use from an app TestWorkflow, whose service account (promo-behaviour-<app>, from
@@ -15,7 +15,7 @@ spec:
     tier: {type: string}
     expected: {type: string}
   steps:
-    # Sign a GitHub App JWT for the promo App (openssl is not in the kubectl image).
+    # Sign a GitHub App JWT for this tier's dispatch App (openssl is not in the kubectl image).
     - name: sign app jwt
       condition: always
       container:

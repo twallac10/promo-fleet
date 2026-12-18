@@ -5,8 +5,9 @@
 # app repo as a repository_dispatch (TestReport/<app>.<app>). There the promote
 # workflow checks it against main, stores it in GHCR and signs it.
 # POSIX sh: runs in alpine/kubectl (no bash, no jq).
-# Auth: the promo GitHub App. app-jwt.sh (the step before) signs a JWT; this
-# exchanges it for an installation token scoped to this app's repo, Contents: write.
+# Auth: the tier's dispatch GitHub App (promo-dispatch-<tier>). app-jwt.sh (the
+# step before) signs a JWT; this exchanges it for an installation token scoped to
+# this app's repo, Contents: write.
 # Env: APP, TIER, EXPECTED (check names), EXECUTION, GH_APP_INSTALLATION_ID,
 #      GH_APP_JWT_FILE (/data/gh-app.jwt), JUNIT_DIR (/data/junit)
 set -eu
@@ -57,7 +58,7 @@ fi
 if ! resp=$(curl -fsS --retry 3 -X POST "https://api.github.com/app/installations/$GH_APP_INSTALLATION_ID/access_tokens" \
     -H "Authorization: Bearer $(cat "$jwt_file")" -H "Accept: application/vnd.github+json" \
     --data-binary "{\"repositories\":[\"promo-$APP\"],\"permissions\":{\"contents\":\"write\"}}"); then
-  echo "report: could not get an installation token for $repo from the promo App; not reporting" >&2
+  echo "report: could not get an installation token for $repo from the tier's dispatch App; not reporting" >&2
   exit 1
 fi
 rm -f "$jwt_file" # used: don't keep it for the dispatch
