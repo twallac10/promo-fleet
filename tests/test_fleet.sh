@@ -69,17 +69,27 @@ test_repos_sync_copies_template_owned_only() {
 }
 
 test_dispatch_secret_manifests() {
-  dir=$(mktemp -d); printf 'tok-123\n' > "$dir/dispatch-dev.token"
+  dir=$(mktemp -d)
+  # One dispatch App per tier: dev's files must not serve stg.
+  printf 'PROMO_APP_ID=123\nPROMO_APP_INSTALLATION_ID=456\n' > "$dir/dispatch-dev.env"
+  printf -- '-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n' > "$dir/dispatch-dev.pem"
+  printf 'PROMO_APP_ID=789\nPROMO_APP_INSTALLATION_ID=1011\n' > "$dir/dispatch-stg.env"
   out=$(PROMO_DISPATCH_DIR="$dir" "$ROOT/scripts/dispatch-secret.sh" dev)
-  for a in $(yq '.apps[].name' "$ROOT/apps.yaml"); do
-    echo "$out" | yq -e "select(.kind==\"Namespace\" and .metadata.name==\"$a\")" >/dev/null || fail "no Namespace $a"
-    [ "$(echo "$out" | yq "select(.kind==\"Secret\" and .metadata.namespace==\"$a\" and .metadata.name==\"promo-dispatch\") | .stringData.token")" = tok-123 ] \
-      || fail "Secret promo-dispatch in $a missing or wrong token"
+  for a in $(yq '.apps[].name' "$ROOT/apps.yaml") testkube; do
+    [ "$a" = testkube ] || echo "$out" | yq -e "select(.kind==\"Namespace\" and .metadata.name==\"$a\")" >/dev/null || fail "no Namespace $a"
+    s=$(echo "$out" | yq -o json -I0 "select(.kind==\"Secret\" and .metadata.namespace==\"$a\" and .metadata.name==\"promo-dispatch\") | .stringData")
+    # Flux needs exactly one of githubAppID/ClientID and one of InstallationID/Owner; no PAT left behind.
+    echo "$s" | jq -e '.githubAppID == "123" and .githubAppInstallationID == "456"
+      and (.githubAppPrivateKey | startswith("-----BEGIN RSA PRIVATE KEY-----"))
+      and (keys == ["githubAppID", "githubAppInstallationID", "githubAppPrivateKey"])' >/dev/null \
+      || fail "Secret promo-dispatch in $a: $s"
   done
-  [ "$(echo "$out" | yq 'select(.kind=="Secret" and .metadata.namespace=="testkube") | .stringData.token')" = tok-123 ] || fail "Secret promo-dispatch in testkube (the behaviour-test reporter) missing"
   [ "$(echo "$out" | yq 'select(.kind=="Secret") | .metadata.name' | grep -vc -- '---')" = "$(( $(yq '.apps | length' "$ROOT/apps.yaml") + 1 ))" ] || fail "want one Secret per app plus testkube"
-  if err=$(PROMO_DISPATCH_DIR="$dir" "$ROOT/scripts/dispatch-secret.sh" stg 2>&1 >/dev/null); then fail "missing token file must fail"; fi
-  echo "$err" | grep -q "$dir/dispatch-stg.token" || fail "error must name the token path: $err"
+  if err=$(PROMO_DISPATCH_DIR="$dir" "$ROOT/scripts/dispatch-secret.sh" stg 2>&1 >/dev/null); then fail "stg without its own key must fail"; fi
+  echo "$err" | grep -q "$dir/dispatch-stg.pem" || fail "error must name the tier's key path: $err"
+  echo "$err" | grep -q "promo-dispatch-stg" || fail "error must name the tier's App: $err"
+  printf 'PROMO_APP_ID=abc\n' > "$dir/dispatch-dev.env"
+  if PROMO_DISPATCH_DIR="$dir" "$ROOT/scripts/dispatch-secret.sh" dev >/dev/null 2>&1; then fail "non-numeric or missing IDs must fail"; fi
 }
 
 test_retest_manifest() {

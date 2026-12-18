@@ -5,9 +5,16 @@
 # app repo as a repository_dispatch (TestReport/<app>.<app>). There the promote
 # workflow checks it against main, stores it in GHCR and signs it.
 # POSIX sh: runs in alpine/kubectl (no bash, no jq).
-# Env: APP, TIER, EXPECTED (check names), EXECUTION, GH_DISPATCH_TOKEN, JUNIT_DIR (/data/junit)
+# Auth: the tier's dispatch GitHub App (promo-dispatch-<tier>). app-jwt.sh (the
+# step before) signs a JWT; this exchanges it for an installation token scoped to
+# this app's repo, Contents: write.
+# Env: APP, TIER, EXPECTED (check names), EXECUTION, GH_APP_INSTALLATION_ID,
+#      GH_APP_JWT_FILE (/data/gh-app.jwt), JUNIT_DIR (/data/junit)
 set -eu
 dir=${JUNIT_DIR:-/data/junit}
+jwt_file=${GH_APP_JWT_FILE:-/data/gh-app.jwt}
+# The JWT can mint tokens for the whole installation: gone from /data on every exit path.
+trap 'rm -f "$jwt_file"' EXIT
 repo=twallac10/promo-$APP
 
 # One <testcase> per expected check; a check that never wrote one is an error.
@@ -43,11 +50,26 @@ revision=$($hr "jsonpath={.status.history[0].version}")
 # Mid-upgrade, history[0] is the previous release: this run is for the next revision.
 [ "$($hr "jsonpath={.status.history[0].chartVersion}")" = "$attempted" ] || revision=$((revision + 1))
 
+# Installation token: one repo, Contents: write (the minimum for repository_dispatch), 1 hour.
+if [ ! -s "$jwt_file" ]; then
+  echo "report: no App JWT at $jwt_file (did the sign step fail?); not reporting" >&2
+  exit 1
+fi
+if ! resp=$(curl -fsS --retry 3 -X POST "https://api.github.com/app/installations/$GH_APP_INSTALLATION_ID/access_tokens" \
+    -H "Authorization: Bearer $(cat "$jwt_file")" -H "Accept: application/vnd.github+json" \
+    --data-binary "{\"repositories\":[\"promo-$APP\"],\"permissions\":{\"contents\":\"write\"}}"); then
+  echo "report: could not get an installation token for $repo from the tier's dispatch App; not reporting" >&2
+  exit 1
+fi
+rm -f "$jwt_file" # used: don't keep it for the dispatch
+token=$(printf '%s' "$resp" | tr -d '\n' | grep -o '"token"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
+[ -n "$token" ] || { echo "report: no token in the installation token response; not reporting" >&2; exit 1; }
+
 body=$(mktemp)
 printf '{"event_type":"TestReport/%s.%s","client_payload":{"app":"%s","tier":"%s","release_id":"%s","digest":"%s","revision":"%s","execution":"%s","junit_b64":"%s"}}' \
   "$APP" "$APP" "$APP" "$TIER" "$release_id" "$digest" "$revision" "$EXECUTION" "$(base64 < "$dir/junit.xml" | tr -d '\n')" > "$body"
 if ! curl -fsS --retry 3 -X POST "https://api.github.com/repos/$repo/dispatches" \
-    -H "Authorization: Bearer $GH_DISPATCH_TOKEN" -H "Accept: application/vnd.github+json" \
+    -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" \
     --data-binary "@$body"; then
   echo "report: could not send the test report to $repo; no evidence for this run (task retest -- $TIER $APP)" >&2
   exit 1

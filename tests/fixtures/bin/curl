@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
-# Test stub for curl (report.sh): records the arguments and request body; fails if CURL_FAIL=1.
-printf '%s\n' "$@" > "$CURL_LOG.args"
-while [ $# -gt 0 ]; do case $1 in --data-binary|-d) shift; case $1 in @*) cat "${1#@}" > "$CURL_LOG.body";; *) printf '%s' "$1" > "$CURL_LOG.body";; esac;; esac; shift; done
+# Test stub for curl (report.sh): records the arguments and request body of each call.
+# The App token exchange (…/access_tokens) answers with a token (CURL_TOKEN_FAIL=1 fails it)
+# and logs to $CURL_LOG.token.args/.body; the dispatch logs to $CURL_LOG.args/.body
+# and fails if CURL_FAIL=1.
+case "$*" in *"/access_tokens"*) log=$CURL_LOG.token;; *) log=$CURL_LOG;; esac
+printf '%s\n' "$@" > "$log.args"
+while [ $# -gt 0 ]; do case $1 in --data-binary|-d) shift; case $1 in @*) cat "${1#@}" > "$log.body";; *) printf '%s' "$1" > "$log.body";; esac;; esac; shift; done
+if [ "$log" = "$CURL_LOG.token" ]; then
+  [ "${CURL_TOKEN_FAIL:-0}" = 1 ] && { echo "curl: (22) The requested URL returned error: 401" >&2; exit 22; }
+  printf '{\n  "token": "ghs_stub",\n  "expires_at": "2026-12-18T17:00:00Z",\n  "repositories": [{"name": "x", "temp_clone_token": "nope"}]\n}\n'
+  exit 0
+fi
 [ "${CURL_FAIL:-0}" = 1 ] && { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
 exit 0
