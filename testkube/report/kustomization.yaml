@@ -5,6 +5,6 @@ resources:
 configMapGenerator:
   - name: promo-report
     namespace: testkube
-    files: [report.sh]
+    files: [report.sh, app-jwt.sh]
     options:
       disableNameSuffixHash: true

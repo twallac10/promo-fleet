@@ -20,7 +20,7 @@ would record one Deployment per cluster (environment `<tier>`, payload carrying 
 and open the next tier's PR only when every cluster in the tier has a `success` Deployment for the
 same `release.yaml` commit. Any `failure` in the tier blocks promotion.
 
-## Notifications and the dispatch token
+## Notifications and the dispatch credentials
 - Each app repo's `tiers/<tier>/notify.yaml` holds a `githubdispatch` Provider and an Alert on that tier's
   HelmRelease: `promote-failure` (error, `^Helm (install|upgrade|test) failed`), adding `tier` and
   `app` to the event metadata. Success comes from the behaviour tests (Test evidence); the
@@ -30,11 +30,21 @@ same `release.yaml` commit. Any `failure` in the tier blocks promotion.
   (`scripts/release-id.sh` in each app repo). Flux copies `event.toolkit.fluxcd.io/` annotations into
   event metadata, so each event names the exact release (digest and shared values) it is about.
   A copied `release.yaml` keeps its id, so ids match across tiers.
-- **Token.** One fine-grained PAT per tier (`promo-dispatch-<tier>`): resource owner `twallac10`,
-  the four app repos, permission **Contents: write** (the minimum GitHub accepts for
-  `repository_dispatch`), 90-day expiry. Save it to `~/.config/promo/dispatch-<tier>.token`
-  (`chmod 600`). `task up` loads it into every app namespace as Secret `promo-dispatch` and refuses
-  to start a tier without it.
+- **Credentials: the promo GitHub App** (the same App the promote workflow uses; installed on the
+  four app repos, with **Contents: write**, the minimum GitHub accepts for `repository_dispatch`).
+  No PATs. Generate a private key for the clusters on the App's settings page (separate from the
+  one in the repos' `PROMO_APP_PRIVATE_KEY`, so it can be revoked alone) and save it to
+  `~/.config/promo/app.pem`; put `PROMO_APP_ID=<id>` and `PROMO_APP_INSTALLATION_ID=<id>` (from
+  github.com/settings/installations/<id>) in `~/.config/promo/app.env`. Both `chmod 600`.
+  `task up` loads them into every app namespace and testkube as Secret `promo-dispatch`
+  (`githubAppID`, `githubAppInstallationID`, `githubAppPrivateKey`) and refuses to start a tier
+  without them.
+- **Who mints tokens.** Flux's notification-controller (v2.10) reads the Secret and mints a
+  short-lived installation token per event itself: stock `githubdispatch` GitHub App auth, nothing
+  else installed. The Testkube reporter (`promo-report`) has two steps: `sign app jwt`
+  (`alpine/openssl`, `app-jwt.sh`) signs a 9-minute App JWT with the key; `report results` trades
+  it for an installation token scoped to the one app repo and Contents: write, then dispatches.
+  The key reaches only the signing step; the JWT is deleted once used.
 
 ## Trust boundary
 GitHub Actions can't reach the clusters, so a dispatch event is trusted as the cluster's attestation.
@@ -42,17 +52,21 @@ GitHub Actions can't reach the clusters, so a dispatch event is trusted as the c
   equal `tiers/<tier>/release.yaml` on `main`), and malformed or injected payload fields (each field
   is checked against a strict pattern before use; payload values are never interpolated into shell).
 - **What they don't stop:** a forged event that carries the correct digest and release id. Both are
-  public in Git, so anyone holding a dispatch token can claim a release passed. The token is the
-  boundary: it lives only in-cluster, one per tier (revoke one tier without the others).
-- **Scope is wider than ideal:** Contents: write could also push to the app repos. GitHub has no
-  dispatch-only permission. Branch protection (Phase 3) limits what a leaked token can merge.
+  public in Git, so anyone holding the App key (or a token minted from it) can claim a release
+  passed. The key is the boundary: it lives only in-cluster. It is **one key for every tier**:
+  revoking it (delete it on the App's settings page) cuts off all tiers at once, and a key taken
+  from dev can send stg and prd events. Per-tier revocation went with the per-tier PATs.
+- **Scope is wider than ideal:** the key can mint a token with all of the promo App's permissions
+  (Contents, Pull requests, Deployments, ...), not just what the reporter asks for. GitHub has no
+  dispatch-only permission. Branch protection (Phase 3) limits what a leaked key can merge. A
+  separate dispatch-only App (Contents: write) would narrow this.
 - **Forged failure events open revert PRs.** A token holder can send a failure event with the
   current digest and id for a rollback tier; the workflow opens a revert PR to the previous
   `release.yaml`. Once Phase 3 auto-merges revert PRs in non-approval tiers, that becomes a way to
   roll stg back (not forward: it only restores what was there). Phase 3 should keep revert PRs
   behind the same guardrails, or require approval for them.
-- **On AKS:** use a GitHub App installation token minted per event (short-lived) or workload
-  identity federation, rather than a long-lived PAT in a Secret.
+- **On AKS:** keep the key out of a plain Secret (Key Vault via the CSI driver or External
+  Secrets), or use one App key per cluster so a tier can be revoked alone.
 
 ## Environments and the gate (Phase 3)
 Every PR to an app repo's `main` needs one check, **`promotion-gate`** (branch protection; set up by
@@ -103,7 +117,7 @@ an `<error>`) and sends it to the app repo as `repository_dispatch` `TestReport/
 - **Proves:** the promote workflow (exact identity, in Rekor) received these results for this digest
   and release and checked them against `main`. An attestation signed by anything else (another
   workflow, branch, repo or a laptop) is ignored, even if it is newer and says PASSED.
-- **Doesn't prove:** that the cluster produced them. A dispatch-token holder can still send fake
+- **Doesn't prove:** that the cluster produced them. An App-key holder can still send fake
   results and the workflow would sign them (see Trust boundary). The JUnit artifact in GHCR is for
   people; the gate never reads it.
 - **On AKS:** sign in the cluster instead, with workload identity (Sigstore keyless from the

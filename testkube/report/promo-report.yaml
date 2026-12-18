@@ -1,5 +1,6 @@
-# Shared last step of every app's behaviour TestWorkflow: runs testkube/report/report.sh
-# even when checks failed, so every run's JUnit reaches the app repo.
+# Shared last steps of every app's behaviour TestWorkflow: app-jwt.sh signs a promo App
+# JWT, then testkube/report/report.sh trades it for a one-repo installation token and
+# reports, even when checks failed, so every run's JUnit reaches the app repo.
 # Use from an app TestWorkflow, whose service account (promo-behaviour-<app>, from
 # the app chart) may get the app's own HelmRelease:
 #   - template: {name: promo-report, config: {app: <app>, tier: <tier>, expected: "<check> ..."}}
@@ -14,6 +15,25 @@ spec:
     tier: {type: string}
     expected: {type: string}
   steps:
+    # Sign a GitHub App JWT for the promo App (openssl is not in the kubectl image).
+    - name: sign app jwt
+      condition: always
+      container:
+        image: alpine/openssl:3.5.4@sha256:42c7389ef077aed0eb4e96d0abbd094083d701bbaff1313073b061c0c9cd8278
+        env:
+          - {name: GH_APP_JWT_FILE, value: /data/gh-app.jwt}
+          - name: GH_APP_ID
+            valueFrom:
+              secretKeyRef: {name: promo-dispatch, key: githubAppID}
+          - name: GH_APP_PRIVATE_KEY
+            valueFrom:
+              secretKeyRef: {name: promo-dispatch, key: githubAppPrivateKey}
+      content:
+        files:
+          - path: /data/app-jwt.sh
+            contentFrom:
+              configMapKeyRef: {name: promo-report, key: app-jwt.sh}
+      shell: sh /data/app-jwt.sh
     - name: report results
       condition: always
       container:
@@ -24,9 +44,10 @@ spec:
           - {name: EXPECTED, value: "{{ config.expected }}"}
           - {name: EXECUTION, value: "{{ execution.id }}"}
           - {name: JUNIT_DIR, value: /data/junit}
-          - name: GH_DISPATCH_TOKEN
+          - {name: GH_APP_JWT_FILE, value: /data/gh-app.jwt}
+          - name: GH_APP_INSTALLATION_ID
             valueFrom:
-              secretKeyRef: {name: promo-dispatch, key: token}
+              secretKeyRef: {name: promo-dispatch, key: githubAppInstallationID}
       content:
         files:
           - path: /data/report.sh
