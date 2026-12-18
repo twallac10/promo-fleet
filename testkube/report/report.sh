@@ -12,6 +12,8 @@
 set -eu
 dir=${JUNIT_DIR:-/data/junit}
 jwt_file=${GH_APP_JWT_FILE:-/data/gh-app.jwt}
+# The JWT can mint tokens for the whole installation: gone from /data on every exit path.
+trap 'rm -f "$jwt_file"' EXIT
 repo=twallac10/promo-$APP
 
 # One <testcase> per expected check; a check that never wrote one is an error.
@@ -55,11 +57,10 @@ fi
 if ! resp=$(curl -fsS --retry 3 -X POST "https://api.github.com/app/installations/$GH_APP_INSTALLATION_ID/access_tokens" \
     -H "Authorization: Bearer $(cat "$jwt_file")" -H "Accept: application/vnd.github+json" \
     --data-binary "{\"repositories\":[\"promo-$APP\"],\"permissions\":{\"contents\":\"write\"}}"); then
-  rm -f "$jwt_file"
   echo "report: could not get an installation token for $repo from the promo App; not reporting" >&2
   exit 1
 fi
-rm -f "$jwt_file"
+rm -f "$jwt_file" # used: don't keep it for the dispatch
 token=$(printf '%s' "$resp" | tr -d '\n' | grep -o '"token"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
 [ -n "$token" ] || { echo "report: no token in the installation token response; not reporting" >&2; exit 1; }
 

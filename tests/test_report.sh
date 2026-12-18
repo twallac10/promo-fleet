@@ -76,6 +76,7 @@ test_report_refuses_mismatched_chart() {
   if err=$(STUB_ATTEMPTED=3.9.2-5+deadbeef0000 EXPECTED=a report_env "$d" 2>&1); then fail "mismatched chart reported"; fi
   echo "$err" | grep -q 'deadbeef0000' || fail "error must show the chart: $err"
   [ ! -s "$CURL_LOG.body" ] || fail "nothing may be sent"
+  [ ! -e "$d/gh-app.jwt" ] || fail "JWT left on the shared volume after an early exit"
 }
 
 test_report_app_token_exchange() {
